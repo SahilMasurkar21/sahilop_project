@@ -4,6 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>PulseMap — Live Friends GPS &amp; Chat</title>
+  <meta name="theme-color" content="#0284c7" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="PulseMap" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -698,6 +703,46 @@
           channel.send({ type: 'broadcast', event: 'ping', payload: { id: myId, name: state.name, lat: state.lat, lng: state.lng } });
         }
       });
+
+      (function setupPWA() {
+        try {
+          const ic = document.createElement('canvas');
+          ic.width = 192; ic.height = 192;
+          const ictx = ic.getContext('2d');
+          const g = ictx.createLinearGradient(0, 192, 192, 0);
+          g.addColorStop(0, '#0ea5e9');
+          g.addColorStop(1, '#4f46e5');
+          ictx.fillStyle = g;
+          ictx.beginPath();
+          ictx.roundRect(0, 0, 192, 192, 42);
+          ictx.fill();
+          ictx.fillStyle = '#ffffff';
+          ictx.font = '800 104px Inter, sans-serif';
+          ictx.textAlign = 'center';
+          ictx.textBaseline = 'middle';
+          ictx.fillText('P', 96, 102);
+          const iconUrl = ic.toDataURL('image/png');
+
+          const appleIcon = document.createElement('link');
+          appleIcon.rel = 'apple-touch-icon';
+          appleIcon.href = iconUrl;
+          document.head.appendChild(appleIcon);
+
+          const manifestObj = {
+            name: 'PulseMap GPS',
+            short_name: 'PulseMap',
+            start_url: '.',
+            display: 'standalone',
+            background_color: '#f8fafc',
+            theme_color: '#0284c7',
+            icons: [{ src: iconUrl, sizes: '192x192', type: 'image/png' }]
+          };
+          const mLink = document.createElement('link');
+          mLink.rel = 'manifest';
+          mLink.href = 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(manifestObj));
+          document.head.appendChild(mLink);
+        } catch {}
+      })();
 
       renderFriendsStrip();
     })();
