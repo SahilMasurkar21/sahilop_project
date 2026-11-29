@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PulseMap — Live Friends GPS &amp; Chat</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .font-mono-num { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .map-vibrant .leaflet-tile-pane { filter: saturate(1.32) contrast(1.06) brightness(1.02); }
+    .map-dark .leaflet-tile-pane { filter: invert(100%) hue-rotate(190deg) brightness(92%) contrast(95%) saturate(1.45); }
+    .map-sat .leaflet-tile-pane { filter: saturate(1.15) contrast(1.04); }
+    .leaflet-top.leaflet-right { top: 66px !important; right: 6px !important; }
+    .friend-pin {
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 9999px; color: #fff; font-weight: 800; font-size: 12px;
+      border: 3px solid #fff; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.35);
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.9); opacity: 0.85; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+    .pin-pulse::after {
+      content: ''; position: absolute; inset: -4px; border-radius: 9999px;
+      border: 2px solid currentColor; animation: pulseRing 1.6s ease-out infinite;
+    }
+  </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+  <!-- JOIN MODAL -->
+  <div id="joinOverlay" class="fixed inset-0 z-[1000] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center text-white font-extrabold text-lg shadow">
+          P
+        </div>
+        <div>
+          <h1 class="text-xl font-extrabold tracking-tight">PulseMap GPS</h1>
+          <p class="text-xs text-slate-500">Live location sharing, surroundings &amp; group chat</p>
+        </div>
+      </div>
+
+      <form id="joinForm" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Your Name</label>
+          <input id="inpName" type="text" required maxlength="16" placeholder="e.g. Alex"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-sky-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Circle Code (Share with friends)</label>
+          <input id="inpCircle" type="text" required maxlength="10" value="CREW1"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 text-sm font-mono-num uppercase font-bold text-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+        </div>
+        <div id="joinErr" class="hidden text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl p-2.5"></div>
+        <button type="submit"
+          class="w-full py-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-bold text-sm shadow-md transition active:scale-95">
+          Start Live Tracking
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- TOP BAR -->
+  <header class="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center justify-between gap-2 shrink-0 z-30">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center text-white font-extrabold text-sm shrink-0">
+        P
+      </div>
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <span class="font-extrabold text-sm sm:text-base truncate">PulseMap</span>
+          <span id="circleBadge" class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[11px] font-bold font-mono-num">CREW1</span>
+        </div>
+        <div id="gpsStatusText" class="text-[11px] text-emerald-600 font-semibold truncate">Waiting for GPS...</div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btnMapStyle" type="button" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold transition">
+        Style: Vibrant
+      </button>
+      <button id="btnNotifPerm" type="button" class="hidden sm:inline-block px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold transition">
+        Alerts: On
+      </button>
+      <button id="btnToggleChat" type="button" class="relative px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition">
+        Chat
+        <span id="chatBadge" class="hidden absolute -top-1 -right-1 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold">0</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- NOTIFICATION BANNER STACK -->
+  <div id="notifStack" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[900] flex flex-col items-center gap-1.5 w-full max-w-sm px-3"></div>
+
+  <!-- MAIN CONTENT -->
+  <div class="flex-1 min-h-0 flex relative overflow-hidden">
+
+    <!-- MAP + SURROUNDINGS AREA -->
+    <div class="flex-1 relative min-w-0 h-full">
+      <div id="map" style="width: 100%; height: 100%; min-height: 400px;"></div>
+
+      <!-- Search & Nearby Surroundings Overlay -->
+      <div class="absolute top-3 left-3 right-3 sm:right-auto sm:w-80 z-[400] space-y-2 pointer-events-none">
+        <form id="searchForm" class="bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200 p-1.5 flex items-center gap-1.5 pointer-events-auto">
+          <input id="searchInput" type="text" placeholder="Search place or address..."
+            class="flex-1 px-2.5 py-1.5 text-xs font-medium bg-transparent focus:outline-none" />
+          <button type="submit" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition">
+            Go
+          </button>
+        </form>
+
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto pb-1">
+          <button type="button" class="poi-btn px-2.5 py-1 rounded-full bg-white/95 shadow border border-slate-200 text-[11px] font-semibold hover:bg-sky-50 shrink-0" data-poi="cafe">Cafes</button>
+          <button type="button" class="poi-btn px-2.5 py-1 rounded-full bg-white/95 shadow border border-slate-200 text-[11px] font-semibold hover:bg-sky-50 shrink-0" data-poi="restaurant">Food</button>
+          <button type="button" class="poi-btn px-2.5 py-1 rounded-full bg-white/95 shadow border border-slate-200 text-[11px] font-semibold hover:bg-sky-50 shrink-0" data-poi="park">Parks</button>
+          <button type="button" class="poi-btn px-2.5 py-1 rounded-full bg-white/95 shadow border border-slate-200 text-[11px] font-semibold hover:bg-sky-50 shrink-0" data-poi="pharmacy">Pharmacy</button>
+          <button type="button" class="poi-btn px-2.5 py-1 rounded-full bg-white/95 shadow border border-slate-200 text-[11px] font-semibold hover:bg-sky-50 shrink-0" data-poi="fuel">Fuel</button>
+        </div>
+      </div>
+
+      <!-- Bottom Map Action Controls -->
+      <div class="absolute bottom-4 left-3 right-3 z-[400] flex items-end justify-between gap-2 pointer-events-none">
+        <!-- Friends Strip -->
+        <div id="friendsStrip" class="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-[72%] pointer-events-auto py-1"></div>
+
+        <!-- Quick GPS Controls -->
+        <div class="flex flex-col items-end gap-1.5 pointer-events-auto shrink-0">
+          <button id="btnSos" type="button" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-lg transition active:scale-95">
+            Ping Here
+          </button>
+          <button id="btnPinMe" type="button" class="px-3 py-1.5 rounded-xl bg-white/95 hover:bg-sky-50 text-sky-700 border border-slate-200 text-[11px] font-bold shadow">
+            Pin My Spot
+          </button>
+          <button id="btnSimWalk" type="button" class="px-3 py-1.5 rounded-xl bg-white/95 hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold shadow">
+            Sim Walk: Off
+          </button>
+          <button id="btnCenterMe" type="button" class="px-3 py-2 rounded-xl bg-white/95 hover:bg-slate-100 text-sky-700 border border-slate-200 text-xs font-extrabold shadow-lg">
+            My GPS
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- LIVE CHAT DRAWER -->
+    <aside id="chatDrawer" class="hidden w-full sm:w-80 md:w-96 bg-white border-l border-slate-200 flex-col min-h-0 z-[800] absolute inset-0 sm:static">
+      <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="text-sm font-extrabold">Circle Chat</h2>
+          <p id="chatOnlineCount" class="text-[11px] text-emerald-600 font-semibold">1 online</p>
+        </div>
+        <button id="btnCloseChat" type="button" class="sm:hidden px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold">Map</button>
+      </div>
+
+      <div id="chatMessages" class="flex-1 overflow-y-auto p-3 space-y-2.5 bg-slate-50"></div>
+
+      <div class="px-3 pt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-white border-t border-slate-100 shrink-0">
+        <button type="button" class="quick-chat px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold shrink-0" data-msg="On my way! 🚗">On my way! 🚗</button>
+        <button type="button" class="quick-chat px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold shrink-0" data-msg="Reached safely ✅">Reached safely ✅</button>
+        <button type="button" class="quick-chat px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold shrink-0" data-msg="Where are you? 📍">Where are you? 📍</button>
+      </div>
+
+      <form id="chatForm" class="p-3 bg-white flex items-center gap-2 shrink-0">
+        <input id="chatInput" type="text" placeholder="Message your circle..."
+          class="flex-1 px-3.5 py-2 rounded-xl bg-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold transition active:scale-95">
+          Send
+        </button>
+      </form>
+    </aside>
+
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const SUPABASE_URL = 'https://oiinitkaoecayhnnsxto.supabase.co';
+      const SUPABASE_KEY = 'sb_publishable_OdY2LYUG0Eo1iBF9IV1Sng_TmNH282W';
+      const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+      const myId = 'u_' + Math.random().toString(36).slice(2, 10);
+
+      // --- State ---
+      const COLORS = ['#0284c7', '#e11d48', '#7c3aed', '#059669', '#d97706'];
+      const myColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+
+      const state = {
+        name: 'Me',
+        circle: 'CREW1',
+        lat: 19.1248,
+        lng: 72.8632,
+        speedKmh: 0,
+        accuracy: 25,
+        hasRealGps: false,
+        simWalk: false,
+        simAngle: 0,
+        satellite: false,
+        alertsOn: true,
+        chatOpen: false,
+        unread: 0,
+        trailCoords: [],
+        friends: {}, // id -> { id, name, color, lat, lng, speedKmh, updatedAt, marker }
+        poiMarkers: [],
+        routeLine: null,
+        selectedFriendId: null
+      };
+
+      // --- DOM ---
+      const joinOverlay = document.getElementById('joinOverlay');
+      const joinForm = document.getElementById('joinForm');
+      const inpName = document.getElementById('inpName');
+      const inpCircle = document.getElementById('inpCircle');
+      const joinErr = document.getElementById('joinErr');
+
+      const circleBadge = document.getElementById('circleBadge');
+      const gpsStatusText = document.getElementById('gpsStatusText');
+      const btnMapStyle = document.getElementById('btnMapStyle');
+      const btnNotifPerm = document.getElementById('btnNotifPerm');
+      const btnToggleChat = document.getElementById('btnToggleChat');
+      const chatBadge = document.getElementById('chatBadge');
+      const notifStack = document.getElementById('notifStack');
+
+      const searchForm = document.getElementById('searchForm');
+      const searchInput = document.getElementById('searchInput');
+      const friendsStrip = document.getElementById('friendsStrip');
+      const btnSos = document.getElementById('btnSos');
+      const btnSimWalk = document.getElementById('btnSimWalk');
+      const btnCenterMe = document.getElementById('btnCenterMe');
+
+      const chatDrawer = document.getElementById('chatDrawer');
+      const btnCloseChat = document.getElementById('btnCloseChat');
+      const chatOnlineCount = document.getElementById('chatOnlineCount');
+      const chatMessages = document.getElementById('chatMessages');
+      const chatForm = document.getElementById('chatForm');
+      const chatInput = document.getElementById('chatInput');
+
+      // --- Sound & Notifications ---
+      let audioCtx = null;
+      function playPing() {
+        if (!state.alertsOn) return;
+        try {
+          if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) audioCtx = new AC();
+          }
+          if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+          if (!audioCtx) return;
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(760, now);
+          osc.frequency.exponentialRampToValueAtTime(1080, now + 0.12);
+          g.gain.setValueAtTime(0.06, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+          osc.connect(g); g.connect(audioCtx.destination);
+          osc.start(now); osc.stop(now + 0.15);
+        } catch {}
+      }
+
+      function notify(title, tone = 'info', browserToo = false) {
+        const el = document.createElement('div');
+        const cls = {
+          info: 'bg-white text-slate-900 border-sky-300',
+          alert: 'bg-rose-600 text-white border-rose-400',
+          chat: 'bg-indigo-600 text-white border-indigo-400'
+        }[tone] || 'bg-white text-slate-900 border-slate-200';
+        el.className = `px-4 py-2 rounded-2xl border shadow-lg text-xs font-bold transition-opacity duration-200 ${cls}`;
+        el.textContent = title;
+        notifStack.prepend(el);
+        while (notifStack.children.length > 3) notifStack.removeChild(notifStack.lastChild);
+        playPing();
+        setTimeout(() => {
+          el.style.opacity = '0';
+          setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 200);
+        }, 3400);
+
+        if (browserToo && state.alertsOn && 'Notification' in window && Notification.permission === 'granted') {
+          try { new Notification('PulseMap', { body: title }); } catch {}
+        }
+      }
+
+      // --- Leaflet Map ---
+      const map = L.map('map', { zoomControl: false }).setView([state.lat, state.lng], 15);
+      L.control.zoom({ position: 'topright' }).addTo(map);
+
+      const streetLayer = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        { attribution: 'Tiles &copy; Esri', maxZoom: 19 }
+      );
+      const satLayer = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { attribution: 'Tiles &copy; Esri', maxZoom: 19 }
+      );
+      streetLayer.addTo(map);
+      const mapEl = document.getElementById('map');
+      mapEl.classList.add('map-vibrant');
+      let mapStyleIdx = 0; // 0: Vibrant, 1: Dark Neon, 2: Satellite
+      let pinMode = false;
+
+      function makeAvatarIcon(initials, color, pulse = false) {
+        return L.divIcon({
+          className: '',
+          html: `<div class="friend-pin ${pulse ? 'pin-pulse' : ''}" style="width:36px;height:36px;background:${color};color:#fff;position:relative;">${initials}</div>`,
+          iconSize: [36, 36],
+          iconAnchor: [18, 18]
+        });
+      }
+
+      const myMarker = L.marker([state.lat, state.lng], {
+        icon: makeAvatarIcon('ME', myColor, true)
+      }).addTo(map).bindPopup('<b>You</b>');
+
+      const myAccuracyCircle = L.circle([state.lat, state.lng], {
+        radius: 25, color: myColor, fillColor: myColor, fillOpacity: 0.12, weight: 1
+      }).addTo(map);
+
+      const myTrail = L.polyline([], { color: myColor, weight: 3, opacity: 0.65, dashArray: '5, 6' }).addTo(map);
+
+      function haversineMeters(lat1, lon1, lat2, lon2) {
+        const R = 6371000;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+
+      function formatDist(m) {
+        return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2)} km`;
+      }
+
+      function updateMyMarker(lat, lng, speedKmh = 0, accuracy = 20) {
+        state.lat = lat;
+        state.lng = lng;
+        state.speedKmh = speedKmh;
+        state.accuracy = accuracy;
+        myMarker.setLatLng([lat, lng]);
+        myAccuracyCircle.setLatLng([lat, lng]).setRadius(Math.min(200, accuracy));
+        state.trailCoords.push([lat, lng]);
+        if (state.trailCoords.length > 60) state.trailCoords.shift();
+        myTrail.setLatLngs(state.trailCoords);
+
+        gpsStatusText.textContent = `${state.hasRealGps ? 'Live GPS' : 'Demo GPS'} • ${speedKmh.toFixed(1)} km/h`;
+        updateRouteToSelected();
+        renderFriendsStrip();
+        broadcastLocation();
+      }
+
+      function updateRouteToSelected() {
+        if (state.routeLine) { map.removeLayer(state.routeLine); state.routeLine = null; }
+        const f = state.friends[state.selectedFriendId];
+        if (!f) return;
+        state.routeLine = L.polyline([[state.lat, state.lng], [f.lat, f.lng]], {
+          color: '#6366f1', weight: 3, dashArray: '8, 8'
+        }).addTo(map);
+      }
+
+      function renderFriendsStrip() {
+        const list = Object.values(state.friends);
+        chatOnlineCount.textContent = `${list.length + 1} online in ${state.circle}`;
+        if (!list.length) {
+          friendsStrip.innerHTML = `<div class="px-3 py-1.5 rounded-full bg-white/95 shadow border border-slate-200 text-[11px] font-semibold text-slate-500">Share code <b>${escapeHtml(state.circle)}</b> with friends</div>`;
+          return;
+        }
+        friendsStrip.innerHTML = list.map(f => {
+          const dist = formatDist(haversineMeters(state.lat, state.lng, f.lat, f.lng));
+          const sel = state.selectedFriendId === f.id;
+          return `
+            <button type="button" data-fid="${f.id}" class="friend-chip px-3 py-1.5 rounded-full bg-white/95 shadow border ${sel ? 'border-indigo-500 ring-2 ring-indigo-300' : 'border-slate-200'} flex items-center gap-2 shrink-0">
+              <span class="w-2.5 h-2.5 rounded-full" style="background:${f.color}"></span>
+              <span class="text-xs font-bold text-slate-800">${escapeHtml(f.name)}</span>
+              <span class="text-[10px] font-mono-num font-bold text-sky-600">${dist}</span>
+            </button>
+          `;
+        }).join('');
+      }
+
+      friendsStrip.addEventListener('click', (e) => {
+        const btn = e.target.closest('.friend-chip');
+        if (!btn) return;
+        const fid = btn.dataset.fid;
+        state.selectedFriendId = state.selectedFriendId === fid ? null : fid;
+        const f = state.friends[fid];
+        if (f && state.selectedFriendId) {
+          map.setView([f.lat, f.lng], 16);
+          f.marker.openPopup();
+        }
+        updateRouteToSelected();
+        renderFriendsStrip();
+      });
+
+      // --- Realtime Supabase ---
+      let channel = null;
+      let lastBroadcast = 0;
+
+      function broadcastLocation(force = false) {
+        if (!channel) return;
+        const now = Date.now();
+        if (!force && now - lastBroadcast < 1500) return;
+        lastBroadcast = now;
+        channel.send({
+          type: 'broadcast',
+          event: 'loc',
+          payload: { id: myId, name: state.name, color: myColor, lat: state.lat, lng: state.lng, speedKmh: state.speedKmh }
+        });
+      }
+
+      function connectCircle() {
+        if (!sb) {
+          joinErr.textContent = 'Supabase client not loaded. Check internet connection.';
+          joinErr.classList.remove('hidden');
+          return;
+        }
+        if (channel) sb.removeChannel(channel);
+        channel = sb.channel(`gps_${state.circle}`, {
+          config: { broadcast: { self: false }, presence: { key: myId } }
+        });
+
+        channel
+          .on('presence', { event: 'join' }, ({ newPresences }) => {
+            (newPresences || []).forEach(p => {
+              if (p.id !== myId) notify(`${p.name} joined ${state.circle}`, 'info', true);
+            });
+          })
+          .on('presence', { event: 'leave' }, ({ leftPresences }) => {
+            (leftPresences || []).forEach(p => {
+              if (state.friends[p.id]) {
+                map.removeLayer(state.friends[p.id].marker);
+                delete state.friends[p.id];
+                notify(`${p.name} left ${state.circle}`, 'info');
+                renderFriendsStrip();
+              }
+            });
+          })
+          .on('broadcast', { event: 'loc' }, ({ payload }) => {
+            if (!payload || payload.id === myId) return;
+            const initials = payload.name.slice(0, 2).toUpperCase();
+            if (!state.friends[payload.id]) {
+              const marker = L.marker([payload.lat, payload.lng], {
+                icon: makeAvatarIcon(initials, payload.color || '#e11d48', false)
+              }).addTo(map);
+              state.friends[payload.id] = { ...payload, marker };
+            } else {
+              const f = state.friends[payload.id];
+              f.lat = payload.lat;
+              f.lng = payload.lng;
+              f.speedKmh = payload.speedKmh || 0;
+              f.marker.setLatLng([payload.lat, payload.lng]);
+            }
+            const dist = formatDist(haversineMeters(state.lat, state.lng, payload.lat, payload.lng));
+            state.friends[payload.id].marker.bindPopup(`<b>${escapeHtml(payload.name)}</b><br/>${dist} away • ${(payload.speedKmh || 0).toFixed(1)} km/h`);
+            updateRouteToSelected();
+            renderFriendsStrip();
+          })
+          .on('broadcast', { event: 'ping' }, ({ payload }) => {
+            if (!payload || payload.id === myId) return;
+            notify(`📍 ${payload.name}: "Meet me here!"`, 'alert', true);
+            L.popup().setLatLng([payload.lat, payload.lng]).setContent(`<b>📍 ${escapeHtml(payload.name)} pinged here!</b>`).openOn(map);
+            map.setView([payload.lat, payload.lng], 16);
+          })
+          .on('broadcast', { event: 'chat' }, ({ payload }) => {
+            if (!payload || payload.id === myId) return;
+            appendChatMsg(payload.name, payload.text, false, payload.time);
+            if (!state.chatOpen) {
+              state.unread += 1;
+              chatBadge.textContent = String(state.unread);
+              chatBadge.classList.remove('hidden');
+              notify(`${payload.name}: ${payload.text}`, 'chat', true);
+            }
+          })
+          .subscribe(async (status) => {
+            if (status === 'SUBSCRIBED') {
+              await channel.track({ id: myId, name: state.name });
+              broadcastLocation(true);
+            }
+          });
+      }
+
+      // --- Geolocation + Sim Walk ---
+      function startGps() {
+        if ('geolocation' in navigator) {
+          navigator.geolocation.watchPosition(
+            (pos) => {
+              const firstFix = !state.hasRealGps;
+              state.hasRealGps = true;
+              const spd = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
+              updateMyMarker(pos.coords.latitude, pos.coords.longitude, spd, pos.coords.accuracy || 20);
+              if (firstFix) map.setView([pos.coords.latitude, pos.coords.longitude], 16);
+            },
+            () => {
+              gpsStatusText.textContent = 'GPS blocked/unavailable (use Sim Walk)';
+            },
+            { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+          );
+        }
+      }
+
+      setInterval(() => {
+        if (!state.simWalk) return;
+        state.simAngle += 0.35;
+        const dLat = Math.cos(state.simAngle) * 0.00025;
+        const dLng = Math.sin(state.simAngle) * 0.00025;
+        updateMyMarker(state.lat + dLat, state.lng + dLng, 5.4, 12);
+      }, 1500);
+
+      // --- Surroundings / Search (OpenStreetMap Nominatim & Overpass public CORS APIs) ---
+      function clearPoiMarkers() {
+        state.poiMarkers.forEach(m => map.removeLayer(m));
+        state.poiMarkers = [];
+      }
+
+      searchForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const q = searchInput.value.trim();
+        if (!q) return;
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=3&q=${encodeURIComponent(q)}`);
+          const data = await res.json();
+          if (!data.length) { notify('Place not found', 'info'); return; }
+          clearPoiMarkers();
+          const first = data[0];
+          const lat = parseFloat(first.lat), lng = parseFloat(first.lon);
+          const m = L.marker([lat, lng]).addTo(map).bindPopup(`<b>${escapeHtml(first.display_name.split(',')[0])}</b>`).openPopup();
+          state.poiMarkers.push(m);
+          map.setView([lat, lng], 15);
+        } catch {
+          notify('Search unavailable offline', 'info');
+        }
+      });
+
+      document.querySelectorAll('.poi-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const cat = btn.dataset.poi;
+          const tagKey = cat === 'park' ? 'leisure' : 'amenity';
+          const query = `[out:json][timeout:10];node["${tagKey}"="${cat}"](around:1800,${state.lat},${state.lng});out 12;`;
+          try {
+            const res = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`);
+            const json = await res.json();
+            clearPoiMarkers();
+            const els = json.elements || [];
+            if (!els.length) { notify(`No nearby ${cat}s found`, 'info'); return; }
+            els.forEach(el => {
+              const label = el.tags?.name || cat.toUpperCase();
+              const m = L.circleMarker([el.lat, el.lon], {
+                radius: 7, color: '#0f172a', fillColor: '#f59e0b', fillOpacity: 0.9, weight: 2
+              }).addTo(map).bindPopup(`<b>${escapeHtml(label)}</b><br/>${formatDist(haversineMeters(state.lat, state.lng, el.lat, el.lon))} away`);
+              state.poiMarkers.push(m);
+            });
+            notify(`Found ${els.length} nearby ${cat}s`, 'info');
+          } catch {
+            notify('Could not load nearby places', 'info');
+          }
+        });
+      });
+
+      // --- Chat ---
+      function escapeHtml(s) {
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      function appendChatMsg(sender, text, isMe, time) {
+        const div = document.createElement('div');
+        div.className = `flex flex-col ${isMe ? 'items-end' : 'items-start'}`;
+        div.innerHTML = `
+          ${!isMe ? `<span class="text-[10px] font-bold text-slate-400 px-1 mb-0.5">${escapeHtml(sender)}</span>` : ''}
+          <div class="max-w-[82%] px-3 py-2 rounded-2xl text-xs font-medium shadow-xs ${isMe ? 'bg-indigo-600 text-white rounded-br-xs' : 'bg-white text-slate-900 border border-slate-200 rounded-bl-xs'}">
+            ${escapeHtml(text)}
+          </div>
+          <span class="text-[10px] text-slate-400 px-1 mt-0.5">${escapeHtml(time)}</span>
+        `;
+        chatMessages.appendChild(div);
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+      }
+
+      function sendChat(text) {
+        const clean = (text || '').trim();
+        if (!clean) return;
+        const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        appendChatMsg(state.name, clean, true, time);
+        if (channel) {
+          channel.send({ type: 'broadcast', event: 'chat', payload: { id: myId, name: state.name, text: clean, time } });
+        }
+      }
+
+      chatForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        sendChat(chatInput.value);
+        chatInput.value = '';
+      });
+      document.querySelectorAll('.quick-chat').forEach(btn => {
+        btn.addEventListener('click', () => sendChat(btn.dataset.msg));
+      });
+
+      // --- UI Controls ---
+      joinForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        state.name = inpName.value.trim() || 'Alex';
+        state.circle = (inpCircle.value.trim() || 'CREW1').toUpperCase();
+        circleBadge.textContent = state.circle;
+        myMarker.setIcon(makeAvatarIcon(state.name.slice(0, 2).toUpperCase(), myColor, true));
+        joinOverlay.classList.add('hidden');
+        setTimeout(() => map.invalidateSize(), 120);
+        if ('Notification' in window && Notification.permission === 'default') {
+          Notification.requestPermission().catch(() => {});
+        }
+        startGps();
+        connectCircle();
+        notify(`Joined Circle ${state.circle}`, 'info');
+      });
+
+      btnMapStyle.addEventListener('click', () => {
+        mapStyleIdx = (mapStyleIdx + 1) % 3;
+        mapEl.classList.remove('map-vibrant', 'map-dark', 'map-sat');
+        if (mapStyleIdx === 0) {
+          if (map.hasLayer(satLayer)) map.removeLayer(satLayer);
+          if (!map.hasLayer(streetLayer)) streetLayer.addTo(map);
+          mapEl.classList.add('map-vibrant');
+          btnMapStyle.textContent = 'Style: Vibrant';
+        } else if (mapStyleIdx === 1) {
+          if (map.hasLayer(satLayer)) map.removeLayer(satLayer);
+          if (!map.hasLayer(streetLayer)) streetLayer.addTo(map);
+          mapEl.classList.add('map-dark');
+          btnMapStyle.textContent = 'Style: Dark Neon';
+        } else {
+          if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
+          if (!map.hasLayer(satLayer)) satLayer.addTo(map);
+          mapEl.classList.add('map-sat');
+          btnMapStyle.textContent = 'Style: Satellite';
+        }
+      });
+
+      const btnPinMe = document.getElementById('btnPinMe');
+      btnPinMe.addEventListener('click', () => {
+        pinMode = !pinMode;
+        btnPinMe.textContent = pinMode ? 'Tap Map...' : 'Pin My Spot';
+        btnPinMe.classList.toggle('bg-sky-600', pinMode);
+        btnPinMe.classList.toggle('text-white', pinMode);
+        if (pinMode) notify('Tap anywhere on the map to set your exact pin!', 'info');
+      });
+
+      map.on('click', (e) => {
+        if (!pinMode) return;
+        pinMode = false;
+        btnPinMe.textContent = 'Pin My Spot';
+        btnPinMe.classList.remove('bg-sky-600', 'text-white');
+        state.hasRealGps = false;
+        updateMyMarker(e.latlng.lat, e.latlng.lng, 0, 10);
+        notify('Pinned your exact location!', 'info');
+      });
+
+      btnNotifPerm.addEventListener('click', () => {
+        state.alertsOn = !state.alertsOn;
+        btnNotifPerm.textContent = state.alertsOn ? 'Alerts: On' : 'Alerts: Off';
+      });
+
+      function toggleChat(forceOpen) {
+        state.chatOpen = typeof forceOpen === 'boolean' ? forceOpen : !state.chatOpen;
+        chatDrawer.classList.toggle('hidden', !state.chatOpen);
+        chatDrawer.classList.toggle('flex', state.chatOpen);
+        if (state.chatOpen) {
+          state.unread = 0;
+          chatBadge.classList.add('hidden');
+        }
+        setTimeout(() => map.invalidateSize(), 150);
+      }
+
+      btnToggleChat.addEventListener('click', () => toggleChat());
+      btnCloseChat.addEventListener('click', () => toggleChat(false));
+
+      btnCenterMe.addEventListener('click', () => map.setView([state.lat, state.lng], 16));
+      btnSimWalk.addEventListener('click', () => {
+        state.simWalk = !state.simWalk;
+        btnSimWalk.textContent = state.simWalk ? 'Sim Walk: On' : 'Sim Walk: Off';
+        btnSimWalk.classList.toggle('bg-emerald-50', state.simWalk);
+        btnSimWalk.classList.toggle('text-emerald-700', state.simWalk);
+      });
+
+      btnSos.addEventListener('click', () => {
+        notify('Pinged your location to the circle!', 'alert');
+        if (channel) {
+          channel.send({ type: 'broadcast', event: 'ping', payload: { id: myId, name: state.name, lat: state.lat, lng: state.lng } });
+        }
+      });
+
+      renderFriendsStrip();
+    })();
+  </script>
+</body>
+</html>
